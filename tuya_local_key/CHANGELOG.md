@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.10
+- Fix: the Smart Pilot page inside Home Assistant (sidebar) showed 0 devices. Its device reads used
+  absolute /api/... URLs, which under HA ingress reach Home Assistant's own API. They are relative
+  now, like every other call.
+- **Compare (once tag v4.10 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.9...v4.10
+
 ## 4.9
 - With AUTH_USERNAME/AUTH_PASSWORD set, the HA integration can also read per-device reachability
   diagnostics on the direct port (no keys). Set the same username/password in the integration.
