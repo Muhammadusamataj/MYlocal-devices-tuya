@@ -182,6 +182,17 @@ def live_values(device: dict) -> dict[str, object]:
     return values if isinstance(values, dict) else {}
 
 
+def is_supervisor_internal_url(url: str) -> bool:
+    """True for an address on HA Supervisor's internal network (172.30.32.0/23)."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    try:
+        host = urlsplit(str(url or "")).hostname or ""
+        return ipaddress.ip_address(host) in ipaddress.ip_network("172.30.32.0/23")
+    except ValueError:
+        return False
+
+
 PHASE_CARRY_SECONDS = 120
 
 

@@ -18,9 +18,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .api import ApiError, api_request
+from .api import ApiError, api_request, resolve_base_url
 from .const import CONF_ADDON_URL, DEFAULT_SCAN_INTERVAL, DOMAIN
-from .pure import carry_phase, merge_live_points, sanitize_diagnostics
+from .pure import carry_phase, is_supervisor_internal_url, merge_live_points, sanitize_diagnostics
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["switch", "sensor"]
@@ -130,6 +130,17 @@ class MyLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     base_url = str(entry.data.get(CONF_ADDON_URL) or "").rstrip("/")
+    if not base_url or is_supervisor_internal_url(base_url):
+        # The add-on's internal address changes when the add-on is rebuilt or
+        # updated. An address that was auto-detected on Supervisor's network is
+        # therefore looked up again at every start; a user-entered URL is kept.
+        fresh = await resolve_base_url(hass)
+        if fresh:
+            base_url = fresh
+            if fresh != entry.data.get(CONF_ADDON_URL):
+                hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_ADDON_URL: fresh}
+                )
     if not base_url:
         raise ConfigEntryNotReady("Add-on URL is not configured")
 
