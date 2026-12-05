@@ -364,9 +364,14 @@ def _is_supervisor_ingress():
             and bool(request.headers.get("X-Ingress-Path")))
 
 
+# The HA integration also reads per-device reachability facts (no keys).
+_REMOTE_EXTRA = {("GET", "/api/local/diagnostics")}
+
+
 def _remote_call_allowed(method: str, path: str) -> bool:
     import family_hub
-    return (method.upper(), path) in family_hub.ALLOWED
+    call = (method.upper(), path)
+    return call in family_hub.ALLOWED or call in _REMOTE_EXTRA
 
 
 @app.before_request

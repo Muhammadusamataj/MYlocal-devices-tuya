@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.9
+- With AUTH_USERNAME/AUTH_PASSWORD set, the HA integration can also read per-device reachability
+  diagnostics on the direct port (no keys). Set the same username/password in the integration.
+- The integration (1.0.4) now finds the add-on again after an add-on update changes its
+  internal address.
+- **Compare (once tag v4.9 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.8...v4.9
+
 ## 4.8
 - Energy breakers (First/Ground Floor, Water Tank): live voltage, current and power. A plain Tuya
   status read omits the packed phase_a report (DP 6); the read now asks for it once (read-only
