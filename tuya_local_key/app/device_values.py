@@ -4,16 +4,54 @@ import json
 import time
 
 import lan_scan
+import tuya_versions
 
 MAX_READING_BYTES = 128 * 1024
+# Tuya energy breakers (forward_energy_total on DP 1 with DP 13/14/15) only
+# include their packed voltage/current/power report (phase_a, DP 6) when it
+# changes, so a plain status read usually lacks it. A read-only UPDATEDPS
+# request asks the device to report it now. Nothing is written.
+PHASE_REFRESH_DPS = [6]
+
+
+def _needs_phase_refresh(dps):
+    if "6" in dps or "1" not in dps or isinstance(dps.get("1"), bool):
+        return False
+    return any(dp in dps for dp in ("13", "14", "15"))
+
+
+def _refresh_dps(device, index):
+    """Best effort, read-only: ask for `index` DPs once; {} on any failure."""
+    found = {}
+    try:
+        for call in (lambda: device.updatedps(index), device.receive):
+            reply = call()
+            if not isinstance(reply, dict) or "Err" in reply:
+                continue
+            data = reply.get("data") if isinstance(reply.get("data"), dict) else {}
+            dps = reply.get("dps", data.get("dps"))
+            if isinstance(dps, dict):
+                found.update({str(dp): value for dp, value in dps.items()
+                              if str(dp) in {str(i) for i in index}})
+            if found:
+                break
+    except Exception:
+        return {}
+    return found
 
 
 class ReadUnavailable(ValueError):
     """A stable error code suitable for the UI, without device secrets."""
 
 
-def connection(devices, results, device_id):
-    """Resolve the device or its identified gateway. The returned key is private."""
+def connection(devices, results, device_id, allow_auto=False):
+    """Resolve the device or its identified gateway. The returned key is private.
+
+    With ``allow_auto=True`` a device set to the UI's "Auto" protocol returns a
+    context with an empty version instead of raising, so the caller can probe
+    the supported versions and cache the one that answers. Normal reads keep
+    rejecting an unresolvable version.
+    """
     by_id = {d.get("id"): d for d in devices}
     device = by_id.get(device_id)
     if not device:
@@ -45,8 +83,12 @@ def connection(devices, results, device_id):
             raise lan_scan.TargetError("one address required")
     except lan_scan.TargetError:
         raise ReadUnavailable("missing_ip") from None
-    if version not in {"3.1", "3.2", "3.3", "3.4", "3.5"}:
-        raise ReadUnavailable("missing_protocol")
+    if not tuya_versions.is_supported(version):
+        configured = str(local.get("version") or "").strip()
+        if allow_auto and (tuya_versions.is_auto(configured) or not configured):
+            version = ""  # detection is delegated to the caller
+        else:
+            raise ReadUnavailable("missing_protocol")
     return {
         "device_id": device_id, "host_id": host["id"], "gateway_id": gateway_id,
         "ip": ip, "version": version, "key": key, "node_id": node_id,
@@ -69,6 +111,9 @@ def read(context):
         if context["device22"] or context["version"] == "3.2":
             parent.dev_type = "device22"
             parent.set_dpsUsed({dp: None for dp in context["dp_ids"]})
+        if not context["node_id"] and hasattr(parent, "set_socketPersistent"):
+            # One connection for the status read and an optional DP refresh.
+            parent.set_socketPersistent(True)
         device = parent
         if context["node_id"]:
             # Explicit CID and parent prevent TinyTuya's file/broadcast lookups.
@@ -103,6 +148,8 @@ def read(context):
         dps = {str(dp): value for dp, value in dps.items() if str(dp).isdigit()}
         if not dps:
             return {"status": "no_values"}
+        if not context["node_id"] and _needs_phase_refresh(dps):
+            dps.update(_refresh_dps(device, PHASE_REFRESH_DPS))
         try:
             encoded = json.dumps(dps, allow_nan=False)
         except (ValueError, TypeError, RecursionError):

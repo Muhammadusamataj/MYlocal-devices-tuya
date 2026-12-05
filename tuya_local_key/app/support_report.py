@@ -10,6 +10,7 @@ import re
 import time
 
 import lan_scan
+import tuya_versions
 
 MAX_DATA_POINTS = 1024
 MAX_DEFINITION_BYTES = 256 * 1024
@@ -19,7 +20,7 @@ PRIVATE_FIELDS = {
     "room_id", "home_name", "home_id", "lat", "lon", "latitude", "longitude",
 }
 STATUSES = {"ok", "via_gateway", "busy", "key_mismatch", "unreachable", "not_found"}
-VERSIONS = {"3.1", "3.2", "3.3", "3.4", "3.5"}
+VERSIONS = set(tuya_versions.TUYA_VERSIONS)
 JOB_ERRORS = {"scan_failed", "scanner_unavailable", "not_logged_in", "account_changed"}
 ADDRESS = re.compile(r"(?:\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b)")
 
@@ -189,7 +190,7 @@ def build(devices, results, device_id, snapshot_at, job=None, session=None, now=
     now = time.time() if now is None else now
     report = {
         "schema_version": 1, "generated_at": _timestamp(now),
-        "app": {"name": "Tuya Local Key", "version": app_version()},
+        "app": {"name": "Smart Pilot Local", "version": app_version()},
         "runtime": {"python": platform.python_version(), "os": platform.system(),
                     "architecture": platform.machine(),
                     "dependencies": {name: _package_version(name) for name in

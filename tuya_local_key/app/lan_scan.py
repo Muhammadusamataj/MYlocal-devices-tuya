@@ -30,6 +30,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import tuya_versions
+
 PORT = 6668
 MAX_ADDRESSES = 1024
 ALLOWED_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
@@ -61,8 +63,8 @@ SUB_REPORT_MESSAGES = 4
 # in about 0.1 s, while 3.5 on a v3.4 device is the slow (6 s) case. 3.1 is tried
 # last, and only once per address, because its replies are plaintext and name
 # the device (see _v31_pass).
-PASS_VERSIONS = ("3.3", "3.4", "3.5")
-V31 = "3.1"
+PASS_VERSIONS = tuya_versions.SCAN_VERSIONS
+V31 = tuya_versions.V31_VERSION
 
 # Address labels from sweep().
 OPEN, REFUSED, SILENT = "open", "refused", "silent"
@@ -89,7 +91,7 @@ GATEWAY_CATEGORIES = {
 UNCLAIMED = "unclaimed:"
 
 # tuya-local's names for a version with the device22 quirk.
-TUYA_LOCAL_DEVICE22 = {"3.3": "3.22", "3.4": "3.42", "3.5": "3.52"}
+TUYA_LOCAL_DEVICE22 = tuya_versions.DEVICE22_VERSIONS
 
 # tinytuya error codes (tinytuya.core.error_helper).
 _ERR_CONNECT, _ERR_TIMEOUT, _ERR_OFFLINE = "901", "902", "905"
@@ -277,7 +279,8 @@ def probe(dev_id, ip, key, version, gateway=False):
     Raises ScannerUnavailable if tinytuya can't be loaded or built.
     """
     outcome = {"match": False, "device22": False, "error": None,
-               "dev_id": None, "plaintext": False}
+               "dev_id": None, "plaintext": False,
+               "session_key_installed": False}
     # tinytuya broadcasts to find a device with no address, and reads
     # devices.json from the working directory for one with no key. Neither.
     if not ip or ip in ("Auto", "0.0.0.0") or not key:
@@ -324,9 +327,13 @@ def _classify(device, result, version, gateway, outcome):
             outcome["error"] = _error_kind(err)
         return outcome
 
+    if version in ("3.4", "3.5"):
+        # Report the HMAC/session-key result separately from the status reply.
+        # A status error can still have completed a valid handshake.
+        outcome["session_key_installed"] = bool(_session_key_installed(device))
     if isinstance(result, dict) and err is None:
         outcome["match"] = True
-    elif version in ("3.4", "3.5") and _session_key_installed(device):
+    elif version in ("3.4", "3.5") and outcome["session_key_installed"]:
         # The session key negotiation finished, which proves the key even if
         # the status reply itself was an error.
         outcome["match"] = True

@@ -191,6 +191,7 @@ export function initApp() {
     }
   });
   copyOnClick($("rows"));
+  copyOnClick($("cards"));
   copyOnClick($("panelBody"));
   copyOnClick($("rawBody"));
   copyOnClick($("setupBody"));

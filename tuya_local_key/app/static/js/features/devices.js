@@ -16,6 +16,7 @@ import {
   lanStatus,
   localKeyOf,
   needsCheck,
+  networkState,
   protocolCell,
   statusBadge,
   statusRank,
@@ -55,6 +56,87 @@ function localKeyCell(d) {
   return renderLocalKey(localKeyOf(d), appState.tableKeysVisible) +
     `<span class="key-mark" title="${esc(tip)}" aria-hidden="true">*</span>` +
     `<span class="sr-only">Key from a sub-device</span>`;
+}
+
+// The honest local-control badge: only a LAN reply with the current key earns
+// a green pill. A saved key that was never verified says so instead.
+function localBadge(d) {
+  const { tone } = networkState(d);
+  if (tone === "ready")
+    return `<span class="local-pill ready" title="Answered on the LAN with the current local key. Control works without the cloud.">${icon("bolt")} Local</span>`;
+  if (localKeyOf(d))
+    return `<span class="local-pill unverified" title="A local key is saved, but this device has not answered on the LAN with it yet.">Local key saved</span>`;
+  return `<span class="local-pill cloud" title="No local key yet. This device can only be reached through the Tuya cloud.">Cloud only</span>`;
+}
+
+function cardHtml(entry) {
+  const d = entry.device;
+  const subs = entry.children || [];
+  const classes = ["device-card", isOnline(d) ? "" : "offline", entry.parent ? "sub-device-card" : "",
+    d.id === appState.selectedId ? "selected" : "", d._missing ? "missing-device" : ""].filter(Boolean).join(" ");
+  const attrs = `class="${classes}" data-id="${esc(d.id)}"` +
+    (entry.parent ? ` data-gateway-id="${esc(entry.parent)}"` : "") +
+    (entry.hidden ? " hidden" : "") + (d._missing ? " data-missing" : "");
+  if (d._missing) {
+    return `<article ${attrs}><div class="card-top"><span class="card-badge" aria-hidden="true">?</span>` +
+      `<div class="card-title"><h3>${esc(d.id)}</h3><p>Not in the current device list</p></div></div></article>`;
+  }
+  const select = appState.selectionMode
+    ? `<input class="card-select" type="checkbox" data-device-select="${esc(d.id)}" ` +
+      `aria-label="Select ${esc(d.name || d.id)}"${entry.context ? " disabled" : ""}>` : "";
+  let gateway = "";
+  if (subs.length && !entry.parent) {
+    const label = `${entry.expanded ? "Collapse" : "Expand"} sub-devices of ${d.name || d.id}`;
+    gateway = `<div class="card-gateway"><button class="view-button" type="button" ` +
+      `data-gateway-toggle="${esc(d.id)}" aria-expanded="${entry.expanded}" ` +
+      `aria-label="${esc(label)}" title="${esc(label)}">${icon("chevron")}` +
+      `${plural(subs.length, "sub-device")}</button></div>`;
+  }
+  const initial = esc((d.name || d.id || "?").trim().charAt(0).toUpperCase());
+  const facts = [
+    ["Local key", localKeyCell(d)],
+    ["LAN address", d.local_ip ? `<span class="mono">${esc(d.local_ip)}</span>` : dash()],
+    ["Protocol", protocolCell(d)],
+    ["Product", esc(d.product_name || d.product_id || d.category || "—")],
+  ].map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("");
+  const details = `<button type="button" data-open aria-label="Show details for ${esc(d.name || d.id)}" title="Details">Details</button>`;
+  const control = localKeyOf(d)
+    ? `<a class="primary card-control" href="local?device=${encodeURIComponent(d.id)}" title="Control directly over LAN, without the cloud">Control</a>` : "";
+  return `<article ${attrs}>` +
+    `<div class="card-top"><span class="card-badge" aria-hidden="true">${initial}</span>` +
+    `<div class="card-title"><h3>${esc(d.name)}${changeBadge(d.id)}</h3>` +
+    `<p>${esc(d.product_name || d.category || d.id)}</p></div>${select}</div>` +
+    gateway +
+    `<div class="card-status">${statusBadge(d)}${localBadge(d)}</div>` +
+    `<dl class="card-facts">${facts}</dl>` +
+    (appState.selectionMode ? "" : `<div class="card-actions">${details}${control}</div>`) +
+    `</article>`;
+}
+
+function renderCards(entries) {
+  $("cardGrid").innerHTML = entries.map(cardHtml).join("");
+  $("cardsBar").classList.toggle("hidden", !appState.selectionMode);
+}
+
+function setLayout(layout) {
+  if (layout !== "table" && layout !== "cards") return;
+  appState.deviceLayout = layout;
+  for (const [id, name] of [["layoutTableBtn", "table"], ["layoutCardsBtn", "cards"]]) {
+    $(id).setAttribute("aria-pressed", String(name === layout));
+  }
+  renderRows(computeList());
+}
+
+function toggleGateway(id) {
+  const collapsed = appState.filterText ? appState.filteredCollapsedGateways : appState.collapsedGateways;
+  if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
+  renderRows(computeList());
+  // Repainting replaces the button. Keep keyboard focus on its replacement.
+  for (const scope of [$("rows"), $("cardGrid")]) {
+    const replacement = [...scope.querySelectorAll("[data-gateway-toggle]")]
+      .find(button => button.dataset.gatewayToggle === id);
+    if (replacement && !replacement.closest(".hidden")) { replacement.focus(); break; }
+  }
 }
 
 function refreshStatus(msg, kind) {
@@ -301,29 +383,35 @@ function renderRows(list) {
     (missing ? ` · ${missing} not in the current list` : "") +
     (hidden ? ` · ${plural(hidden, "sub-device")} hidden` : "") +
     (context ? ` · ${plural(context, "gateway")} shown for context` : "") + `</span>`;
-  $("rows").innerHTML = entries.map(entry => {
-    const d = entry.device;
-    const select = appState.selectionMode ? `<td class="select-col"><input type="checkbox" data-device-select="${esc(d.id)}" ` +
-      `aria-label="Select ${esc(d.name || d.id)}"${entry.context ? " disabled" : ""}></td>` : "";
-    const cells = COLUMNS.map(c => {
-      const cls = [c.cls, c.key === "name" ? "name-col" : ""].filter(Boolean).join(" ");
-      const val = d._missing ? c.key === "name" ? `<span class="device-name">${esc(d.id)}</span>`
-        : c.key === "id" ? esc(d.id) : c.key === "online" ? '<span class="muted">Not in the current device list</span>' : dash()
-        : c.key === "name" ? nameCell(entry) : c.render ? c.render(d) : esc(d[c.key]);
-      return `<td data-column="${c.key}"${cls ? ` class="${cls}"` : ""}>${val}</td>`;
+  const cards = appState.deviceLayout === "cards";
+  if (cards) {
+    renderCards(entries);
+  } else {
+    $("rows").innerHTML = entries.map(entry => {
+      const d = entry.device;
+      const select = appState.selectionMode ? `<td class="select-col"><input type="checkbox" data-device-select="${esc(d.id)}" ` +
+        `aria-label="Select ${esc(d.name || d.id)}"${entry.context ? " disabled" : ""}></td>` : "";
+      const cells = COLUMNS.map(c => {
+        const cls = [c.cls, c.key === "name" ? "name-col" : ""].filter(Boolean).join(" ");
+        const val = d._missing ? c.key === "name" ? `<span class="device-name">${esc(d.id)}</span>`
+          : c.key === "id" ? esc(d.id) : c.key === "online" ? '<span class="muted">Not in the current device list</span>' : dash()
+          : c.key === "name" ? nameCell(entry) : c.render ? c.render(d) : esc(d[c.key]);
+        return `<td data-column="${c.key}"${cls ? ` class="${cls}"` : ""}>${val}</td>`;
+      }).join("");
+      const label = `Show details for ${esc(d.name || d.id)}`;
+      const open = appState.selectionMode ? "" : d._missing ? '<td class="details-col"></td>'
+        : `<td class="details-col"><button class="icon-btn" type="button" data-open ` +
+          `aria-label="${label}" title="Details">${icon("chevron")}</button></td>`;
+      const classes = [entry.parent ? "sub-device-row" : "", d.id === appState.selectedId ? "selected" : "", d._missing ? "missing-device" : ""]
+        .filter(Boolean).join(" ");
+      return `<tr id="${deviceRowId(d)}" data-id="${esc(d.id)}" class="${classes}"` +
+        (d._missing ? " data-missing" : "") +
+        (entry.parent ? ` data-gateway-id="${esc(entry.parent)}"` : "") +
+        (entry.hidden ? " hidden" : "") + `>${select}${cells}${open}</tr>`;
     }).join("");
-    const label = `Show details for ${esc(d.name || d.id)}`;
-    const open = appState.selectionMode ? "" : d._missing ? '<td class="details-col"></td>'
-      : `<td class="details-col"><button class="icon-btn" type="button" data-open ` +
-        `aria-label="${label}" title="Details">${icon("chevron")}</button></td>`;
-    const classes = [entry.parent ? "sub-device-row" : "", d.id === appState.selectedId ? "selected" : "", d._missing ? "missing-device" : ""]
-      .filter(Boolean).join(" ");
-    return `<tr id="${deviceRowId(d)}" data-id="${esc(d.id)}" class="${classes}"` +
-      (d._missing ? " data-missing" : "") +
-      (entry.parent ? ` data-gateway-id="${esc(entry.parent)}"` : "") +
-      (entry.hidden ? " hidden" : "") + `>${select}${cells}${open}</tr>`;
-  }).join("");
-  $("tableScroll").classList.toggle("hidden", !entries.length);
+  }
+  $("tableScroll").classList.toggle("hidden", cards || !entries.length);
+  $("cards").classList.toggle("hidden", !cards || !entries.length);
   $("emptyDevices").classList.toggle("hidden", !!entries.length);
   $("emptyDevices").innerHTML = entries.length ? "" : emptyListMessage();
   // The footnote for the * on a key from a sub-device, while one is listed.
@@ -364,17 +452,21 @@ function csvColumns() {
 
 function syncTableSelection(ids, disabled) {
   const available = new Set(ids), count = appState.bulkSelectedIds.size;
-  const selectAll = $("selectAllDevices");
-  if (selectAll) {
+  for (const selectAll of [$("selectAllDevices"), $("selectAllCards")]) {
+    if (!selectAll) continue;
     selectAll.checked = !!ids.length && count === ids.length;
     selectAll.indeterminate = count > 0 && count < ids.length;
     selectAll.disabled = disabled || !ids.length;
   }
-  for (const input of $("rows").querySelectorAll("[data-device-select]")) {
-    input.checked = appState.bulkSelectedIds.has(input.dataset.deviceSelect);
-    input.disabled = disabled || !available.has(input.dataset.deviceSelect);
-    input.closest("tr").classList.toggle("bulk-selected", input.checked);
-    input.closest("tr").classList.toggle("selection-disabled", input.disabled);
+  for (const scope of [$("rows"), $("cardGrid")]) {
+    for (const input of scope.querySelectorAll("[data-device-select]")) {
+      input.checked = appState.bulkSelectedIds.has(input.dataset.deviceSelect);
+      input.disabled = disabled || !available.has(input.dataset.deviceSelect);
+      const item = input.closest("tr, article");
+      if (!item) continue;
+      item.classList.toggle("bulk-selected", input.checked);
+      item.classList.toggle("selection-disabled", input.disabled);
+    }
   }
   $("rows").classList.toggle("selection-mode", appState.selectionMode);
 }
@@ -384,6 +476,10 @@ function initDevices(actions = {}) {
   if (initialized) return;
   initialized = true;
   ({ applyExclusions, banner, changeBadge, closePanel, exclusionError, inCurrentView, indexChanges, isWatchingScan, loadHomes, loadLan, matchesFilters, openPanel, render, renderPanel, resetExclusions, resetLan, selectAllDevices, selectionIds, setDeviceSelected, show, syncSelectionUi, validExclusions, watchScan } = actions);
+  $("layoutTableIcon").innerHTML = icon("list");
+  $("layoutCardsIcon").innerHTML = icon("grid");
+  $("layoutTableBtn").onclick = () => setLayout("table");
+  $("layoutCardsBtn").onclick = () => setLayout("cards");
   // sort on header click
   $("thead").addEventListener("click", (e) => {
     if (e.target.closest("[data-key-toggle]")) return;   // handled by the toggle listener
@@ -397,39 +493,33 @@ function initDevices(actions = {}) {
   $("thead").addEventListener("change", (e) => {
     if (e.target.id === "selectAllDevices") selectAllDevices(e.target.checked);
   });
-  $("rows").addEventListener("change", (e) => {
-    const input = e.target.closest("[data-device-select]");
-    if (input && !input.disabled) setDeviceSelected(input.dataset.deviceSelect, input.checked);
-  });
-  // Rows toggle selection in selection mode and open details while browsing.
-  $("rows").addEventListener("click", (e) => {
-    if (e.target.closest("[data-device-select], [data-view-excluded]")) return;
-    const toggle = e.target.closest("[data-gateway-toggle]");
-    if (toggle) {
-      const collapsed = appState.filterText ? appState.filteredCollapsedGateways : appState.collapsedGateways;
-      const id = toggle.dataset.gatewayToggle;
-      if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
-      renderRows(computeList());
-      // Repainting replaces the button. Keep keyboard focus on its replacement.
-      const row = document.getElementById(`device-row-${encodeURIComponent(id)}`);
-      if (row) row.querySelector("[data-gateway-toggle]").focus();
-      return;
-    }
-    if (e.target.closest("[data-copy]")) return;   // copying a key isn't a row click
-    const tr = e.target.closest("tr[data-id]");
-    if (!tr) return;
-    if (appState.selectionMode) {
-      const input = tr.querySelector("[data-device-select]");
-      if (input && !input.disabled) {
-        input.click();
-        input.focus({ preventScroll: true });
+  for (const scope of [$("rows"), $("cards")]) {
+    scope.addEventListener("change", (e) => {
+      if (e.target.id === "selectAllCards") { selectAllDevices(e.target.checked); return; }
+      const input = e.target.closest("[data-device-select]");
+      if (input && !input.disabled) setDeviceSelected(input.dataset.deviceSelect, input.checked);
+    });
+    // Rows and cards toggle selection in selection mode, open details otherwise.
+    scope.addEventListener("click", (e) => {
+      if (e.target.closest("[data-device-select], [data-view-excluded]")) return;
+      const toggle = e.target.closest("[data-gateway-toggle]");
+      if (toggle) { toggleGateway(toggle.dataset.gatewayToggle); return; }
+      if (e.target.closest("[data-copy]")) return;   // copying a key isn't a device click
+      const item = e.target.closest("tr[data-id], article[data-id]");
+      if (!item) return;
+      if (appState.selectionMode) {
+        const input = item.querySelector("[data-device-select]");
+        if (input && !input.disabled) {
+          input.click();
+          input.focus({ preventScroll: true });
+        }
+        return;
       }
-      return;
-    }
-    if (tr.hasAttribute("data-missing")) return;
-    appState.panelOpener = e.target.closest("[data-open]") || tr;
-    openPanel(tr.dataset.id);
-  });
+      if (item.hasAttribute("data-missing")) return;
+      appState.panelOpener = e.target.closest("[data-open]") || item;
+      openPanel(item.dataset.id);
+    });
+  }
   $("refreshBtn").onclick = () => loadDevices("Updating device list from Tuya…", false, true);
   // CSV export (client-side) — respects the current filter + sort order
   $("csvBtn").onclick = () => {

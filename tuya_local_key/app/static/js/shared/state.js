@@ -13,6 +13,7 @@ const appState = {
   selectionMode: false,
   excludedIds: new Set(),
   deviceView: "active",
+  deviceLayout: "table", // Table stays the default; Cards is the daily-control view.
   homes: null,
   selectedHome: "",
   preferredHome: "",
@@ -42,7 +43,8 @@ const appState = {
   setupTool: "tuya-local",
   localTuyaEdition: "xzetsubou",
   setupAdvancedOpen: false,
-  lanData: { results: {}, summary: null, changes: null, changes_at: null, targets: "", job: null },
+  lanData: { results: {}, summary: null, changes: null, changes_at: null, targets: "", job: null,
+    network_warning: null },
   panelCheck: null,
   localReadPending: false,
   gatewayCategories: new Set(),

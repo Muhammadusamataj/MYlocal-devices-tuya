@@ -41,6 +41,7 @@ async function loadLan() {
   appState.lanData = {
     results: body.results || {}, summary: body.summary || null, changes: body.changes || null,
     changes_at: body.changes_at || null, targets: body.targets || "", job: body.job || null,
+    network_warning: body.network_warning || null,
   };
   return true;
 }

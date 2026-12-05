@@ -6,6 +6,10 @@
     <span class="updated hidden" id="updated"></span>
     <span class="refresh-status hidden" id="refreshStatus" aria-live="polite"></span>
     <div class="list-controls">
+      <div class="layout-switch" role="group" aria-label="Device layout">
+        <button id="layoutTableBtn" class="view-button" type="button" aria-pressed="true" title="Table view" aria-label="Table view"><span id="layoutTableIcon" aria-hidden="true"></span>Table</button>
+        <button id="layoutCardsBtn" class="view-button" type="button" aria-pressed="false" title="Card view" aria-label="Card view"><span id="layoutCardsIcon" aria-hidden="true"></span>Cards</button>
+      </div>
       <div class="list-filters">
         <div id="filterWrap" class="filter-wrap">
           <button id="filtersBtn" class="view-button filter-toggle" type="button" aria-haspopup="dialog"
@@ -73,6 +77,12 @@
       <thead id="thead"></thead>
       <tbody id="rows"></tbody>
     </table>
+  </div>
+  <div id="cards" class="device-cards hidden">
+    <div id="cardsBar" class="cards-bar hidden">
+      <label><input id="selectAllCards" type="checkbox"> Select all shown devices</label>
+    </div>
+    <div id="cardGrid" class="card-grid"></div>
   </div>
   <p id="keyMarkNote" class="hint hidden">* Tuya lists this key on the gateway's sub-devices, not on the gateway.</p>
 </section>

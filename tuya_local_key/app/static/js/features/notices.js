@@ -141,6 +141,7 @@ function unnamedGateways(list) {
 
 function lanSummaryNotice() {
   const s = appState.lanData.summary;
+  const warning = appState.lanData.network_warning;
   const reached = s.sub_devices_reached || 0;   // only sub-devices whose gateway answered
   const offline = s.sub_devices_offline || 0;   // of those, the ones it reports offline
   const lines = [`Found ${s.matched} of ${plural(s.devices, "device")} on the local network across all account devices` +
@@ -172,8 +173,11 @@ function lanSummaryNotice() {
       `${unnamedGateways(unnamed)}. Tuya doesn't say which gateway has which key, so open a gateway ` +
       `and check it at its IP. When that leaves one gateway, it's checked too.`);
   // The likely router (s.routers) is left out of these lists without a word.
-  return `<div class="notice" id="lanSummaryNotice"><div class="grow">` +
-    `<span class="notice-title">Network scan</span>${lines.map(l => `<div>${l}</div>`).join("")}</div>` +
+  const warningLine = warning && warning.message
+    ? [`<div><b>Not on the devices' network:</b> ${esc(warning.message)}</div>`]
+    : [];
+  return `<div class="notice${warningLine.length ? " warn" : ""}" id="lanSummaryNotice"><div class="grow">` +
+    `<span class="notice-title">Network scan</span>${warningLine.concat(lines.map(l => `<div>${l}</div>`)).join("")}</div>` +
     `<button type="button" class="icon-btn" data-dismiss-lan-summary ` +
     `aria-label="Dismiss" title="Dismiss">${icon("close")}</button></div>`;
 }

@@ -61,8 +61,13 @@ def load(path, key_path):
         return None
 
     try:
-        stored = json.loads(cipher.decrypt(Path(path).read_bytes()))
-    except (OSError, InvalidToken, ValueError):
+        raw = Path(path).read_bytes()
+    except OSError:
+        # A transient lock/IO error must not destroy the only copy of the cache.
+        return None
+    try:
+        stored = json.loads(cipher.decrypt(raw))
+    except (InvalidToken, ValueError):
         _unlink(path)
         return None
 

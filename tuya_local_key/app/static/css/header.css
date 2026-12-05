@@ -58,10 +58,19 @@ header h1 {
 }
 @media (max-width: 700px) {
   header { padding-top: 10px; padding-bottom: 10px; }
-  .header-identity { flex-direction: column; align-items: flex-start; gap: 0; }
-  .header-meta { padding-left: 42px; margin-top: -3px; gap: 6px; }
-  .update-badge { font-size: 10px; line-height: 1.4; }
-  .update-badge { gap: 1px; }
+  /* Keep identity, page link and update badge on one compact line. The link
+     keeps its aria-label after the wordmark is hidden, so it stays accessible
+     while the actions keep enough room to fit on that same line. */
+  .header-identity { flex-direction: row; align-items: center; gap: 8px; }
+  .app-brand h1 { display: none; }
+  .header-meta { padding-left: 0; margin-top: 0; gap: 6px; }
+  .update-badge { font-size: 10px; line-height: 1.4; gap: 1px; }
   .update-label-full { display: none; }
   .update-label-short { display: inline; }
+}
+@media (max-width: 360px) {
+  header { padding-left: 12px; padding-right: 12px; }
+  .header-identity { gap: 6px; }
+  .local-nav { padding: 4px 7px; font-size: 11px; }
+  .update-badge { padding: 2px 5px 2px 3px; }
 }

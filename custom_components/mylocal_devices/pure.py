@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import ipaddress
 import math
 import re
@@ -87,10 +88,118 @@ def as_bool(value) -> bool | None:
     return None
 
 
+ATTR_CURRENT = "current"
+ATTR_VOLTAGE = "voltage"
+ATTR_POWER = "power"
+
+# Documented DP map from the HA Tuya entities of these devices. Only labels
+# DPs that are actually reported; it never invents a value.
+_METER_DP = {
+    "18": ("cur_current", "A", 3),
+    "19": ("cur_power", "W", 1),
+    "20": ("cur_voltage", "V", 1),
+    "22": ("voltage_coe", "", 0),
+    "24": ("power_coe", "", 0),
+}
+_PHASE_DP = {
+    "6": ("phase_a", "", 0),
+    # 0.01 kWh steps: 276860 = 2768.60 kWh, as the Smart Life app shows (owner-checked).
+    "1": ("forward_energy_total", "kWh", 2),
+    "13": ("balance_energy", "", 0),
+    "14": ("energy_charge", "", 0),
+    "15": ("leakage_current", "", 0),
+    "12": ("clear_energy", "", 0),  # documented HA reset switch
+}
+
+
+def document_points(points: list[dict]) -> None:
+    """Label numeric-code DPs for the two documented Tuya meter profiles."""
+    by_dp = {str(point.get("dp") or ""): point for point in points if isinstance(point, dict)}
+    phase_dp = by_dp.get("6") or {}
+    dp1 = by_dp.get("1") or {}
+    phase_profile = (
+        "string" in str(phase_dp.get("type") or "").lower()
+        or "phase" in str(phase_dp.get("code") or "").lower()
+        or (
+            "bool" not in str(dp1.get("type") or "").lower()
+            and "1" in by_dp
+            and any(key in by_dp for key in ("13", "14", "15"))
+        )
+    )
+    meter_profile = (("18" in by_dp) and ("19" in by_dp)) or (
+        ("19" in by_dp) and ("20" in by_dp)
+    )
+    docs = _PHASE_DP if phase_profile else _METER_DP if meter_profile else {}
+    for dp, (code, unit, scale) in docs.items():
+        point = by_dp.get(dp)
+        if not point:
+            continue
+        current = str(point.get("code") or "")
+        if current and not re.fullmatch(r"(?:DP\s*)?\d+", current, re.IGNORECASE):
+            continue  # never overwrite a real backend code
+        point["code"] = code
+        if unit and not point.get("unit"):
+            point["unit"] = unit
+        if scale and not point.get("scale"):
+            point["scale"] = scale
+
+
+def is_base64_dp(value) -> bool:
+    """Recognise Tuya's packed three-phase/base64 DP payload."""
+    return (
+        isinstance(value, str)
+        and len(value) >= 12
+        and len(value) % 2 == 0
+        and value.endswith("=")
+    )
+
+
+def is_phase_code(point: dict) -> bool:
+    """Only the documented packed phase DPs get decoded into sub-sensors."""
+    code = str(point.get("code") or "").lower()
+    return bool(re.match(r"^phase_[abc]$", code))
+
+
+def decode_base64_dp(value: str) -> dict[str, float]:
+    """Decode Tuya's packed voltage/current/power report (localtuya format)."""
+    if not is_base64_dp(value):
+        return {}
+    try:
+        buf = base64.b64decode(value)
+    except Exception:
+        return {}
+    if len(buf) < 8:
+        return {}
+    voltage = ((buf[0] << 8) | buf[1]) / 10
+    current = ((buf[3] << 8) | buf[4]) / 1000
+    power = ((buf[6] << 8) | buf[7]) / 1000
+    return {ATTR_VOLTAGE: voltage, ATTR_CURRENT: current, ATTR_POWER: power}
+
+
 def live_values(device: dict) -> dict[str, object]:
     """DP -> value from the last successful local read."""
     values = device.get("live_values")
     return values if isinstance(values, dict) else {}
+
+
+PHASE_CARRY_SECONDS = 120
+
+
+def carry_phase(live: dict, cache: dict, device_id: str, now: float,
+                window: float = PHASE_CARRY_SECONDS) -> None:
+    """Keep a *measured* packed phase report (DP 6) for a short window.
+
+    Energy breakers answer the add-on's phase refresh on most reads but not
+    every one. Without this, the decoded V/A/W sensors would blink to
+    unknown between reads. Older than `window`, nothing is carried.
+    """
+    value = live.get("6")
+    if is_base64_dp(value):
+        cache[device_id] = (value, now)
+        return
+    cached = cache.get(device_id)
+    if cached and now - cached[1] <= window:
+        live["6"] = cached[0]
 
 
 def point_value(device: dict, point: dict):
@@ -244,4 +353,5 @@ def merge_live_points(points: list[dict], values: list[dict]) -> list[dict]:
         point["cloud_value"] = value
         point["value"] = value
 
+    document_points(merged)
     return merged

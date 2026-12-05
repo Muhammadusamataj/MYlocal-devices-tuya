@@ -73,12 +73,44 @@ function statusRank(d) {
   return d.online ? STATUS_RANK.cloud_online : STATUS_RANK.cloud_offline;
 }
 
-// For the header count: seen on the LAN (even if busy) counts as online.
+// A saved LAN result says where a device answered, not where it is now. Once
+// it is older than this, the cloud report has to agree before it reads online.
+const LAN_FRESH_MS = 15 * 60 * 1000;
+
+function lanCheckedAtMs(d) {
+  const value = (d.epochs && d.epochs.lan_checked_at) || d.lan_checked_at;
+  if (value === undefined || value === null || value === "") return null;
+  const epoch = Number(value);
+  if (Number.isFinite(epoch) && epoch > 0)
+    return epoch > 1e12 ? epoch : epoch * 1000;   // seconds or milliseconds
+  // The server's "YYYY-MM-DD HH:MM:SS UTC" parses, but normalise it for engines
+  // that only accept ISO 8601.
+  const parsed = Date.parse(String(value).replace(" UTC", "Z").replace(" ", "T"));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function lanCheckFresh(d) {
+  const checked = lanCheckedAtMs(d);
+  if (checked === null) return true;   // old fixtures have no timestamp
+  return Date.now() - checked <= LAN_FRESH_MS;
+}
+
+// For the header count: a recent LAN answer counts as online; an old one needs
+// the cloud to agree. A key mismatch is never a verified device reply, and a
+// gateway's answer alone is not its sub-device's answer.
 function isOnline(d) {
   const status = lanStatus(d);
+  if (status === "key_mismatch") return false;
   if (!status) return !!d.online;
-  if (status === "via_gateway") return !!d.local_ip && !subOffline(d);
-  return ["ok", "busy", "key_mismatch"].includes(status);
+  const fresh = lanCheckFresh(d);
+  if (status === "via_gateway") {
+    if (gatewayMissed(d) || d.lan_sub_online !== true) return false;
+    // An explicit answer about the child is stronger than a bare LAN status:
+    // it still counts until the gateway reports otherwise, even if it is old.
+    return true;
+  }
+  if (!["ok", "busy"].includes(status)) return false;
+  return fresh || !!d.online;
 }
 
 // A sub-device has no protocol version of its own. The one the scan gives it

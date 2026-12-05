@@ -37,11 +37,13 @@ import hmac
 import json
 import os
 import re
+import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import Flask, Response, jsonify, render_template, request, send_file
 
 import device_cache
 import device_preferences
@@ -80,10 +82,23 @@ QR_SCHEME = _setting("QR_SCHEME", "smartlife")
 LAN_SUBNET = _setting("LAN_SUBNET")
 AUTH_USERNAME = _setting("AUTH_USERNAME")
 AUTH_PASSWORD = _setting("AUTH_PASSWORD")
+# Home Assistant ingress is the only supported no-password remote mode: HA
+# authenticates the user, and the Supervisor proxies every request from a
+# fixed peer. The add-on sets INGRESS_ONLY explicitly so an unrelated token
+# in another deployment cannot silently turn off authentication.
+SUPERVISOR_PROXY = "172.30.32.2"
+INGRESS_ONLY = _setting("INGRESS_ONLY").strip().lower() not in {
+    "off", "0", "false", "no", "",
+}
 CHECK_FOR_UPDATES = _setting("CHECK_FOR_UPDATES", "true").strip().lower() not in {"off", "0", "false", "no"}
 # After a QR login (and on startup when a scan is missing), fetch the device
 # list and scan each device's /24 automatically. Set AUTO_SETUP=off to disable.
 AUTO_SETUP = _setting("AUTO_SETUP", "on").strip().lower() not in {"off", "0", "false", "no"}
+
+
+def auto_setup_enabled():
+    """Background setup must not race explicit requests in Flask TESTING mode."""
+    return AUTO_SETUP and not app.config.get("TESTING")
 # Android passes the phone's own Wi-Fi subnet so a scan can run even when the
 # cloud device IPs are missing or stale. On a PC, ask the OS which local subnet
 # the default route uses; a UDP connect picks the address without sending data.
@@ -106,6 +121,18 @@ def _local_subnet_hint():
     return ""
 
 
+# Only an explicit hint (the Android app passes the phone's Wi-Fi /24) proves
+# which network this client is actually on. A subnet guessed from the default
+# route is not enough to call a saved address unreachable across networks.
+# Decide this once: app.py is imported and reloaded by tests, and the guessed
+# hint below would otherwise look explicit on the second import.
+if "TUYA_NETWORK_HINT_EXPLICIT" not in os.environ:
+    os.environ["TUYA_NETWORK_HINT_EXPLICIT"] = (
+        "1" if os.environ.get("TUYA_NETWORK_HINT", "").strip() else "0"
+    )
+NETWORK_HINT_EXPLICIT = os.environ["TUYA_NETWORK_HINT_EXPLICIT"].strip().lower() not in {
+    "0", "false", "no", "off", "",
+}
 NETWORK_HINT = _local_subnet_hint()
 # local_control reads the same hints at import time. Keep both in sync.
 if NETWORK_HINT:
@@ -327,23 +354,73 @@ def _update_status(manual):
                                           supervisor_token=token, manual=manual))
 
 
+def _is_supervisor_ingress():
+    """True only for a real HA Supervisor proxied request.
+
+    The peer address comes from the socket, not from a spoofable forwarding
+    header. HA strips and rewrites X-Ingress-Path itself.
+    """
+    return (request.remote_addr == SUPERVISOR_PROXY
+            and bool(request.headers.get("X-Ingress-Path")))
+
+
+def _remote_call_allowed(method: str, path: str) -> bool:
+    import family_hub
+    return (method.upper(), path) in family_hub.ALLOWED
+
+
 @app.before_request
 def _require_auth():
-    if not (AUTH_USERNAME and AUTH_PASSWORD):
+    # Read at request time so the Android app can switch its opt-in direct
+    # mode on/off without a full process restart.
+    username = _setting("AUTH_USERNAME")
+    password = _setting("AUTH_PASSWORD")
+
+    if username and password:
+        # Trust Supervisor's proxy peer, never a client-supplied header alone.
+        if _is_supervisor_ingress():
+            return
+
+        auth = request.authorization
+        ok = bool(auth) and auth.type == "basic" and (
+            hmac.compare_digest((auth.username or "").encode(), username.encode())
+            & hmac.compare_digest((auth.password or "").encode(), password.encode())
+        )
+        if not ok:
+            return ("Authentication required.", 401,
+                    {"WWW-Authenticate": 'Basic realm="Tuya Local Key"'})
+
+        # Home Assistant add-on: the published direct port (e.g. for the
+        # phone app over Tailscale) only serves the remote-control allowlist.
+        # Device keys, device setup, backup/restore and Haier login stay
+        # reachable through HA ingress alone, even with the password.
+        if INGRESS_ONLY and not _remote_call_allowed(request.method, request.path):
+            return ("Only remote-control calls are allowed on the direct port.", 403)
+
+        # Basic Auth is attached automatically by browsers on cross-site requests.
+        # Reject a foreign Origin on state-changing API calls (curl/mobile clients
+        # that send no Origin still work). Ingress requests are already exempted.
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.path.startswith("/api/"):
+            origin = request.headers.get("Origin")
+            if origin and urlparse(origin).netloc.lower() != request.host.lower():
+                return ("Cross-origin request blocked.", 403)
         return
 
-    # Trust Supervisor's proxy peer, never a client-supplied header alone.
-    if request.remote_addr == "172.30.32.2" and request.headers.get("X-Ingress-Path"):
-        return
+    # No app-level credentials. In ingress-only deployments HA has already
+    # authenticated the user, but only the Supervisor proxy may reach us.
+    # This closes a published direct port without breaking sidebar access.
+    if INGRESS_ONLY:
+        if _is_supervisor_ingress():
+            return
+        return ("Home Assistant ingress only.", 403)
 
-    auth = request.authorization
-    ok = bool(auth) and auth.type == "basic" and (
-        hmac.compare_digest((auth.username or "").encode(), AUTH_USERNAME.encode())
-        & hmac.compare_digest((auth.password or "").encode(), AUTH_PASSWORD.encode())
-    )
-    if not ok:
-        return ("Authentication required.", 401,
-                {"WWW-Authenticate": 'Basic realm="Tuya Local Key"'})
+    # State-changing API calls must come from our own origin even when
+    # app-level Basic Auth is off (desktop loopback / unauthenticated LAN).
+    # Ingress requests are exempt and curl/mobile clients send no Origin.
+    if not _is_supervisor_ingress() and request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.path.startswith("/api/"):
+        origin = request.headers.get("Origin")
+        if origin and urlparse(origin).netloc.lower() != request.host.lower():
+            return ("Cross-origin request blocked.", 403)
 
 
 @app.after_request
@@ -414,7 +491,7 @@ def login_poll():
             with _lock:
                 _pending.pop(token, None)
             _clear_devices_cache()
-            if AUTO_SETUP:
+            if auto_setup_enabled():
                 _spawn_auto_setup(_session_cache_key(session), _account_generation)
         return jsonify({"status": "confirmed"})
     return jsonify({"status": "pending"})
@@ -446,7 +523,10 @@ def devices():
         with _devices_cache_lock:
             cache = _devices_cache_for_session(session)
 
-            if cache and cache["cached_at"] >= request_start:
+            if cache and cache["cached_at"] > request_start:
+                # Only a cache written strictly after this request began may be
+                # reused; an equal timestamp is this request's own starting
+                # state and must still take the refresh path.
                 return _devices_response(cache["body"], session)
             if not refresh:
                 cached = _cached_devices_response(session, request_start)
@@ -728,6 +808,63 @@ def _add_auto_target(subnets, text):
         subnets.append(value)
 
 
+def _ip_network_or_none(text):
+    """An IPv4 network for an IP or subnet hint, or None when unusable."""
+    text = str(text or "").strip()
+    if not text:
+        return None
+    try:
+        if "/" in text:
+            network = ipaddress.ip_network(text, strict=False)
+        else:
+            network = ipaddress.ip_network(f"{ipaddress.ip_address(text)}/24", strict=False)
+    except ValueError:
+        return None
+    return network if network.version == 4 else None
+
+
+def _subnet_warning(results):
+    """Explain failed local reads when this host is on a different subnet.
+
+    The Android app passes the phone's Wi-Fi subnet in NETWORK_HINT. A saved
+    address on another subnet can never answer TCP 6668 from here, so a scan
+    only produces "unreachable" and a refused address that is the phone itself.
+    An explicit LAN_SUBNET that covers the saved devices is deliberate (a
+    routed IoT VLAN), so it suppresses the warning.
+    """
+    local = _ip_network_or_none(NETWORK_HINT)
+    if local is None or not NETWORK_HINT_EXPLICIT:
+        return None
+    explicit = _ip_network_or_none(LAN_SUBNET)
+    saved = {}
+    for result in (results or {}).values():
+        if not isinstance(result, dict) or result.get("status") == lan_scan.OK:
+            continue
+        network = _ip_network_or_none(result.get("ip"))
+        if network is not None:
+            saved.setdefault(str(network), network)
+    if not saved:
+        return None
+    if explicit and all(network.subnet_of(explicit) for network in saved.values()):
+        return None
+    outside = sorted(str(network) for network in saved.values()
+                     if not network.subnet_of(local))
+    if not outside:
+        return None
+    return {
+        "code": "subnet_mismatch",
+        "local": str(local),
+        "devices": outside,
+        "message": (
+            f"Devices are saved on {', '.join(outside)}, but this machine is on "
+            f"{local}. TCP port 6668 cannot be reached between different Wi-Fi "
+            "networks. Connect to the devices' 2.4 GHz Wi-Fi (or allow routing "
+            "to their subnet), then scan again. A refused address in the scan "
+            "is usually this phone/router, not a Tuya device."
+        ),
+    }
+
+
 def _auto_targets(devices):
     """Use the phone/PC subnet first, then cloud IPs: at most four /24s."""
     subnets = []
@@ -782,7 +919,7 @@ def _spawn_auto_setup(session_key, generation, devices=None):
 
 def auto_setup_if_needed():
     """Start the background setup when a session exists but IPs are missing."""
-    if not AUTO_SETUP:
+    if not auto_setup_enabled():
         return
     with _account_lock:
         session, session_key = _lan_session()
@@ -1075,6 +1212,7 @@ def lan_state():
             "changes_at": body.get("changes_at"),
             "targets": body.get("targets") or LAN_SUBNET,
             "job": _job_view(job),
+            "network_warning": _subnet_warning(results),
         }, session)
 
 
@@ -1330,11 +1468,116 @@ import local_control  # noqa: E402
 
 app.register_blueprint(local_control.bp)
 
+# Opt-in offline Lovable Titanium preview. Existing /local remains the default.
+import titanium_ui  # noqa: E402
+app.register_blueprint(titanium_ui.bp)
+
+import haier_control  # noqa: E402
+app.register_blueprint(haier_control.bp)
+
+# Additive: an opt-in client mode forwards a small allowlist of API calls to a
+# family hub. Default is off, so every existing installation is unaffected.
+import family_hub  # noqa: E402
+app.register_blueprint(family_hub.bp)
+
+
+@app.before_request
+def _family_hub_proxy():
+    if not family_hub.should_proxy(request.method, request.path):
+        return None
+    path = request.path
+    if request.query_string:
+        path += "?" + request.query_string.decode("utf-8", "replace")
+    try:
+        code, raw, ctype = family_hub.proxy_request(
+            request.method, path, request.get_data(), request.content_type or ""
+        )
+    except family_hub.FamilyError as exc:
+        return jsonify({"error": str(exc)}), 502
+    return Response(raw, status=code, content_type=ctype)
+
+
+def _auth_is_configured():
+    """The same credentials _require_auth() enforces, re-read for launchers."""
+    return bool((AUTH_USERNAME and AUTH_PASSWORD)
+                or (_setting("AUTH_USERNAME") and _setting("AUTH_PASSWORD")))
+
+
+def _binding_host(host=None):
+    """Where a launcher intends to listen, from its argument, env or argv.
+
+    No hint means 0.0.0.0: the safe assumption for the waitress entry points,
+    which must opt in before exposing unauthenticated local keys.
+    """
+    if host is not None and str(host).strip():
+        return str(host).strip()
+    for name in ("HOST", "SERVER_HOST", "FLASK_RUN_HOST", "WAITRESS_HOST"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    argv = sys.argv[1:]
+    for index, arg in enumerate(argv):
+        if arg.startswith("--host="):
+            value = arg.split("=", 1)[1].strip()
+            if value:
+                return value
+        if arg == "--host" and index + 1 < len(argv):
+            value = argv[index + 1].strip()
+            if value:
+                return value
+    return "0.0.0.0"
+
+
+def _is_loopback_host(host):
+    value = str(host or "").strip().lower()
+    if not value:
+        return False
+    if value.startswith("[") and "]" in value:
+        value = value[1:value.index("]")]
+    elif value.count(":") == 1:   # host:port, not an unbracketed IPv6 address
+        value = value.split(":", 1)[0]
+    if value in {"localhost", "localhost.localdomain"}:
+        return True
+    try:
+        return ipaddress.ip_address(value).is_loopback
+    except ValueError:
+        return False
+
+
+def check_no_auth_binding(host=None):
+    """Guard a server start that would expose local keys without auth.
+
+    Callers pass the address they bind to; otherwise HOST, SERVER_HOST,
+    FLASK_RUN_HOST, WAITRESS_HOST or --host supplies it. Production WSGI
+    startup imports wsgi.py, which calls this before the socket is opened.
+    It is not called by importing app.py itself, so a Flask test client can
+    reload the app without credentials. INGRESS_ONLY is a deliberate safe
+    exception: HA has authenticated the user and the Supervisor is the only
+    permitted request source.
+    """
+    if _auth_is_configured() or INGRESS_ONLY:
+        return
+    bind_host = _binding_host(host)
+    if _is_loopback_host(bind_host):
+        return
+    message = (
+        "AUTH_USERNAME/AUTH_PASSWORD are not set: binding to "
+        f"{bind_host} would expose device local keys over HTTP without "
+        "authentication. Set AUTH_USERNAME and AUTH_PASSWORD, set "
+        "INGRESS_ONLY=1 for Home Assistant Supervisor ingress, or set "
+        "ALLOW_NO_AUTH=1 to accept that risk explicitly."
+    )
+    if os.environ.get("ALLOW_NO_AUTH") != "1":
+        raise RuntimeError(message)
+    print("WARNING: " + message, file=sys.stderr)
+
 
 def run_dev_server():
     """Flask's development server, for working on the app from source.
     """
-    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "8000")))
+    host = "127.0.0.1"
+    check_no_auth_binding(host)
+    app.run(host=host, port=int(os.environ.get("PORT", "8000")))
 
 
 if __name__ == "__main__":

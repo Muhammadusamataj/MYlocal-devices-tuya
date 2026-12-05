@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.8
+- Energy breakers (First/Ground Floor, Water Tank): live voltage, current and power. A plain Tuya
+  status read omits the packed phase_a report (DP 6); the read now asks for it once (read-only
+  UPDATEDPS) and keeps the plain read if the device does not answer. No write path changed.
+- Smart Pilot UI v1.38: one-tap everyday switches, instant commands, simpler pages, live V/A/W on
+  device rows, AC on/off from Overview, Climate shows the live AC state.
+- **Compare (once tag v4.8 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.7...v4.8
+
+## 4.7
+- Smart Pilot v0.5 beta: compact Home with one summary tile per device, separate detailed Haier controls, and independent Manual/Auto selections.
+- Expired Haier measurements are never shown as live. Unknown secondary control states cannot trigger blind toggle commands.
+- WebView/Android sources synchronized. Native Haier control and energy monitoring still need testing on physical hardware.
+- **Compare (once tag v4.7 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.6...v4.7
+
+
 ## 4.6
 - Fixed the devices screen flickering/appearing to refresh on phones and in Home Assistant ingress. Auto refresh now updates values in place and polls more slowly on mobile.
 - **Full Changelog**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.5...v4.6
