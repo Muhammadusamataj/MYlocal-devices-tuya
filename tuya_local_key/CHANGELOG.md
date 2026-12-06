@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.13
+- Haier AC setup: the local key may be left empty. Save the LAN IP and Wi-Fi module Device ID,
+  then Haier cloud renew fetches the key (renew needs the Device ID first). Until a key is present
+  the slot stays "not configured" and nothing reads or writes the AC.
+- **Compare (once tag v4.13 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.12...v4.13
+
 ## 4.12
 - A device whose cloud catalogue omits its main switch (seen: Bore Motor lists only child_lock)
   now shows its ON/OFF from the live read. The backend still refuses commands to DPs that are not

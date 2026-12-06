@@ -112,7 +112,10 @@ def _validate_device(host, device_id, local_key, key_version=0, *, uplus_id="", 
     device_id, local_key = str(device_id).strip(), str(local_key).strip()
     if not re.fullmatch(r"[a-zA-Z0-9]{12,32}", device_id):
         raise ValueError("Device ID should be the 12–32 character Wi-Fi module ID")
-    if not re.fullmatch(r"[a-fA-F0-9]{32}", local_key):
+    # An empty key saves IP + Device ID only, so Haier cloud renew can fetch
+    # the key (renew needs the Device ID first). Such a slot is not
+    # "configured": nothing reads or writes the AC until a key is present.
+    if local_key and not re.fullmatch(r"[a-fA-F0-9]{32}", local_key):
         raise ValueError("Haier Local Key must contain exactly 32 hex characters")
     if isinstance(key_version, bool) or not str(key_version).isdigit() or not 0 <= int(key_version) <= 65535:
         raise ValueError("Key version must be 0–65535")
