@@ -12,6 +12,9 @@ MAX_READING_BYTES = 128 * 1024
 # changes, so a plain status read usually lacks it. A read-only UPDATEDPS
 # request asks the device to report it now. Nothing is written.
 PHASE_REFRESH_DPS = [6]
+# A breaker that has nothing new to report stays silent; waiting the full
+# connection timeout (2 s) for it made every breaker read ~2-3 s slower.
+PHASE_REFRESH_TIMEOUT = 0.8
 
 
 def _needs_phase_refresh(dps):
@@ -24,6 +27,8 @@ def _refresh_dps(device, index):
     """Best effort, read-only: ask for `index` DPs once; {} on any failure."""
     found = {}
     try:
+        if hasattr(device, "set_socketTimeout"):
+            device.set_socketTimeout(PHASE_REFRESH_TIMEOUT)
         for call in (lambda: device.updatedps(index), device.receive):
             reply = call()
             if not isinstance(reply, dict) or "Err" in reply:

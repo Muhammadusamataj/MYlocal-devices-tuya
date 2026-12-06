@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.14
+- Faster breaker reads: the phase_a refresh now waits at most 0.8 s instead of the 2 s connection
+  timeout when a breaker has nothing new to report (breaker reads took 2-3 s each through the hub).
+- **Compare (once tag v4.14 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.13...v4.14
+
 ## 4.13
 - Haier AC setup: the local key may be left empty. Save the LAN IP and Wi-Fi module Device ID,
   then Haier cloud renew fetches the key (renew needs the Device ID first). Until a key is present
