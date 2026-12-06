@@ -2370,8 +2370,8 @@ def _extras_loop():
         time.sleep(60)
         if _testing_mode():
             continue
+        # The old unscaled watt sampler ("usage") is retired; the ledger counts units.
         for name, task in (("rules", pilot_extras.evaluate_rules),
-                           ("usage", pilot_extras.record_usage),
                            ("energy", _energy_tick)):
             try:
                 task()

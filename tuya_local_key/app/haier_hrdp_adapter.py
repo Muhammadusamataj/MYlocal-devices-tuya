@@ -171,13 +171,31 @@ def read_status(entry: dict) -> dict:
     except OSError as exc:
         raise AdapterDecodeError("Haier appliance did not answer the local status read") from exc
 
+    # The AC's electrical report (7d01: watts, compressor amps and Hz) comes
+    # in the same burst now and then; read it if present, never invent it.
+    electric: dict = {}
+    for blob in blobs or []:
+        try:
+            ext = h.parse_extended_status(blob, uplus_id=uplus_id)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue
+        watts = ext.get("power_w") if isinstance(ext, dict) else None
+        if isinstance(watts, (int, float)) and 0 <= watts <= 20000:
+            electric = {"power_w": watts}
+            amps = ext.get("compressor_current_a")
+            if isinstance(amps, (int, float)) and 0 <= amps <= 100:
+                electric["current_a"] = amps
+            hz = ext.get("compressor_frequency_hz")
+            if isinstance(hz, (int, float)) and 0 <= hz <= 200:
+                electric["frequency_hz"] = hz
+
     for blob in reversed(blobs or []):
         try:
             decoded = h.parse_full_status(blob, profile, uplus_id=uplus_id)
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
         if decoded:
-            return _map_status(h, blob, decoded, entry)
+            return {**_map_status(h, blob, decoded, entry), **electric}
     _confirm_key_version(h, entry, host, device_id)
     raise AdapterDecodeError("No decodable local status")  # pragma: no cover
 

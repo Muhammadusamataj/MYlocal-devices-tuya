@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re
 import os
 import threading
 from pathlib import Path
@@ -31,6 +32,10 @@ MAX_METER_STEP_KWH = 20.0      # a larger jump between two reads is not trusted
 MAX_POWER_W = 20_000
 KEEP_HOUR_DAYS = 62
 KEEP_DAYS = 400
+# Breakers that measure the whole house. Loads behind them (Geyser, motor,
+# ACs, Water Tank) are listed per device but never added to the house total
+# again. Owner's wiring (2026-12-06): First Floor + Ground Floor breakers.
+MAINS_PATTERN = re.compile(r"first floor|ground floor", re.I)
 
 _lock = threading.Lock()
 _state: dict | None = None
@@ -208,7 +213,9 @@ def summary(now: float) -> dict:
     this_month = total(days, [k for k in days if k.startswith(month_prefix)])
     rows = []
     for device_id, meta in sorted(devices.items(), key=lambda item: item[1].get("name", "")):
+        is_main = meta.get("method") == "meter" and bool(MAINS_PATTERN.search(meta.get("name") or ""))
         rows.append({
+            "main": is_main,
             "id": device_id,
             "name": meta.get("name") or device_id,
             "method": meta.get("method") or "power",
@@ -223,22 +230,33 @@ def summary(now: float) -> dict:
                           else round(lifetime.get(device_id, 0.0), 4)),
             "last_at": last.get(device_id, {}).get("at"),
         })
+    main_ids = {r["id"] for r in rows if r["main"]}
+
+    def house(bucket: dict) -> float:
+        return round(sum(v for k, v in bucket.items() if k in main_ids), 4)
+
     last_24 = []
     for offset in range(23, -1, -1):
         key = (today - _dt.timedelta(hours=offset)).strftime("%Y-%m-%dT%H")
-        last_24.append({"hour": key, "kwh": round(sum(hours.get(key, {}).values()), 4)})
+        last_24.append({"hour": key, "kwh": house(hours.get(key, {}))})
     last_30 = []
     for offset in range(29, -1, -1):
         key = (today - _dt.timedelta(days=offset)).strftime("%Y-%m-%d")
-        last_30.append({"day": key, "kwh": round(sum(days.get(key, {}).values()), 4)})
+        last_30.append({"day": key, "kwh": house(days.get(key, {}))})
+    mains = [r for r in rows if r["main"]]
+    # Whole-house total = the main breakers only; with no mains, nothing is summed.
+    total_rows = mains
+    since = min(days) if days else None
     return {
         "at": now,
         "hour": hour_key, "day": day_key, "week_start": week_start, "month": month_prefix,
+        "since": since,
+        "mains": [r["name"] for r in mains],
         "totals": {
-            "hour_kwh": round(sum(r["hour_kwh"] for r in rows), 4),
-            "today_kwh": round(sum(r["today_kwh"] for r in rows), 4),
-            "week_kwh": round(sum(r["week_kwh"] for r in rows), 4),
-            "month_kwh": round(sum(r["month_kwh"] for r in rows), 4),
+            "hour_kwh": round(sum(r["hour_kwh"] for r in total_rows), 4),
+            "today_kwh": round(sum(r["today_kwh"] for r in total_rows), 4),
+            "week_kwh": round(sum(r["week_kwh"] for r in total_rows), 4),
+            "month_kwh": round(sum(r["month_kwh"] for r in total_rows), 4),
         },
         "devices": rows,
         "hours": last_24,

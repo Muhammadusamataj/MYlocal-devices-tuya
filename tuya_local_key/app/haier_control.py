@@ -411,8 +411,38 @@ def _set_field(raw: bytes, name: str, value: int) -> bytes:
 # unit). Remember the last measured report per AC and attach it, with its
 # own timestamp, while the AC stays on and the report is recent.
 POWER_KEYS = ("power_w", "current_a", "frequency_hz")
-POWER_CARRY_SECONDS = 300
+POWER_CARRY_SECONDS = 600
 _power_seen: dict[str, dict] = {}
+# While an AC runs, ask it for its electrical report directly (read-only
+# extended-status query, the same one the classic read sends) at most this
+# often, instead of waiting for it to volunteer one every few minutes.
+ELECTRIC_QUERY_SECONDS = 30
+_electric_asked: dict[str, float] = {}
+
+
+def _electric_query(entry: dict) -> dict:
+    """Read-only: request the AC's electrical report; {} if it gives none."""
+    with _Session(entry) as session:
+        session.op(_epp(0x01, b"\x4d\xfe"))
+        blobs = session.collect()
+    state, _ = _classic(blobs)
+    if state.get("power_w") is not None:
+        return {k: state[k] for k in POWER_KEYS if state.get(k) is not None}
+    try:
+        import haismart_hrdp as hrdp_lib
+        for blob in blobs:
+            ext = hrdp_lib.parse_extended_status(blob, uplus_id=entry.get("uplus_id") or None)
+            watts = ext.get("power_w") if isinstance(ext, dict) else None
+            if isinstance(watts, (int, float)) and 0 <= watts <= 20000:
+                out = {"power_w": watts}
+                if isinstance(ext.get("compressor_current_a"), (int, float)):
+                    out["current_a"] = ext["compressor_current_a"]
+                if isinstance(ext.get("compressor_frequency_hz"), (int, float)):
+                    out["frequency_hz"] = ext["compressor_frequency_hz"]
+                return out
+    except Exception:
+        pass
+    return {}
 
 
 def _with_power(entry: dict, data: dict, now: float | None = None) -> dict:
@@ -433,7 +463,17 @@ def _with_power(entry: dict, data: dict, now: float | None = None) -> dict:
 
 
 def _read_device(entry: dict) -> dict:
-    return _with_power(entry, _read_device_raw(entry))
+    data = _read_device_raw(entry)
+    key = str(entry.get("device_id") or entry.get("ip") or "")
+    now = time.time()
+    if (data.get("power_on") and data.get("power_w") is None
+            and now - _electric_asked.get(key, 0) >= ELECTRIC_QUERY_SECONDS):
+        _electric_asked[key] = now
+        try:
+            data.update(_electric_query(entry))
+        except Exception:
+            pass  # the status read itself already succeeded
+    return _with_power(entry, data)
 
 
 def _read_device_raw(entry: dict) -> dict:

@@ -404,17 +404,21 @@ def record_usage(interval_seconds: int = 60) -> None:
 
 
 def usage_summary() -> dict:
+    """Today's units per device and the whole-house total, from the energy ledger.
+
+    The older watt sampler read raw DP values without their scale (a meter
+    plug's power DP is in 0.1 W, so it counted ~10x); it is no longer used.
+    """
+    import time as _time
+    import energy_ledger
     ac = _callbacks.get("ac_status")
     ac_status = ac() if callable(ac) else []
-    with _lock:
-        day = _dt.datetime.now().strftime("%Y-%m-%d")
-        bucket = _usage["days"].get(day, {})
-        devices = [{
-            "id": key, "kwh": round(value / 3_600_000, 4),
-        } for key, value in sorted(bucket.items())]
+    summary = energy_ledger.summary(_time.time())
+    devices = [{"id": row["id"], "kwh": row["today_kwh"], "main": row["main"]}
+               for row in summary.get("devices", []) if row.get("today_kwh")]
     return {
-        "today": day,
-        "total_kwh": round(sum(item["kwh"] for item in devices), 4),
+        "today": summary.get("day") or _dt.datetime.now().strftime("%Y-%m-%d"),
+        "total_kwh": summary.get("totals", {}).get("today_kwh", 0),
         "devices": devices,
         "ac": ac_status,
     }

@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.18
+- Energy: the whole-house total is the two floor breakers only (First + Ground Floor); Water Tank,
+  Geyser, Bore Motor and the ACs are shown on their own but not added again (owner's wiring).
+  "Counting since" date shown; week/month include only days since then.
+- Overview "Live readings" now uses the same ledger. The old sampler read a meter plug's power DP
+  without its 0.1 W scale (about 10x too high) and is retired.
+- AC live power: the decoder now reads the AC's electrical report when present, and a running AC is
+  asked for it directly (read-only extended-status query, at most every 30 s per AC). The last
+  report is kept up to 10 minutes with its age. AC outdoor temperature is shown.
+- AC on/off is one tap by default (owner's choice); Settings can turn the confirmation back on.
+- **Compare (once tag v4.18 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.17...v4.18
+
 ## 4.17
 - Breakers send their voltage/current/power report only every ~6-7 minutes; the last measured
   report is now shown for up to 10 minutes with its age (app rows "N min ago", HA attribute
