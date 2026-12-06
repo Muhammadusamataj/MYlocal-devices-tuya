@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.15
+- Faster ON/OFF confirmation on breakers: the command's confirmation read no longer asks for the
+  voltage/current/power report, only the switch state.
+- **Compare (once tag v4.15 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.14...v4.15
+
 ## 4.14
 - Faster breaker reads: the phase_a refresh now waits at most 0.8 s instead of the 2 s connection
   timeout when a breaker has nothing new to report (breaker reads took 2-3 s each through the hub).

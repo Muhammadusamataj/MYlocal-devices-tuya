@@ -751,7 +751,7 @@ def _readback(context: dict, dp: str, value) -> dict:
     for attempt in range(2):
         if attempt:
             time.sleep(0.55)  # read-only retry: no extra set_value is issued
-        outcome = device_values.read(context)
+        outcome = device_values.read(context, refresh_phase=False)
         if outcome.get("status") != "ok":
             last = {"ok": False, "error": "readback_failed", "status": outcome.get("status")}
             continue

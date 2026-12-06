@@ -102,7 +102,7 @@ def connection(devices, results, device_id, allow_auto=False):
     }
 
 
-def read(context):
+def read(context, refresh_phase=True):
     """Ask only for status, closing the device and gateway on every path.
 
     Never returns the raw reply, errors, device objects or connection key.
@@ -153,7 +153,9 @@ def read(context):
         dps = {str(dp): value for dp, value in dps.items() if str(dp).isdigit()}
         if not dps:
             return {"status": "no_values"}
-        if not context["node_id"] and _needs_phase_refresh(dps):
+        # A command's confirmation read only needs the switch DP; skip the
+        # V/A/W refresh there so ON/OFF confirms without extra waiting.
+        if refresh_phase and not context["node_id"] and _needs_phase_refresh(dps):
             dps.update(_refresh_dps(device, PHASE_REFRESH_DPS))
         try:
             encoded = json.dumps(dps, allow_nan=False)
