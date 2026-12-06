@@ -26,6 +26,7 @@ from .pure import (
     is_bool_point,
     is_phase_code,
     live_values,
+    meter_kwh,
     point_value,
 )
 
@@ -58,6 +59,9 @@ async def async_setup_entry(
                 continue
             entities.append(MyLocalSensor(coordinator, device, point, name))
         entities.append(MyLocalDiagnosticsSensor(coordinator, device))
+        if meter_kwh(device.get("live_values") or {}) is not None or any(
+                str(p.get("code") or "") == "forward_energy_total" for p in (device.get("points") or [])):
+            entities.append(MyLocalAvgPowerSensor(coordinator, device))
         # Unavailable until the add-on has counted units for this device.
         for period in ENERGY_PERIODS:
             entities.append(MyLocalEnergySensor(
@@ -287,3 +291,38 @@ class MyLocalEnergySensor(CoordinatorEntity, SensorEntity):
         row = self._row() or {}
         return {"device_id": self._device_id, "method": row.get("method"),
                 "source": "Smart Pilot add-on energy ledger"}
+
+
+class MyLocalAvgPowerSensor(CoordinatorEntity, SensorEntity):
+    """Average load from the breaker's own energy counter (near-live, every minute)."""
+
+    _attr_has_entity_name = False
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator, device: dict) -> None:
+        super().__init__(coordinator)
+        self._device_id = str(device.get("id") or "")
+        name = str(device.get("name") or self._device_id)
+        self._attr_name = f"{name} Power (avg)"
+        self._attr_unique_id = f"mylocal_devices_{self._device_id}_avg_power"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, self._device_id)}, name=name)
+
+    def _device(self) -> dict | None:
+        for device in self.coordinator.data.get("devices", []):
+            if str(device.get("id")) == self._device_id:
+                return device
+        return None
+
+    @property
+    def native_value(self):
+        avg = (self._device() or {}).get("avg_power")
+        return avg[0] if avg else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        avg = (self._device() or {}).get("avg_power")
+        return {"device_id": self._device_id, "source": "energy counter average",
+                "window_seconds": int(avg[1]) if avg else None}

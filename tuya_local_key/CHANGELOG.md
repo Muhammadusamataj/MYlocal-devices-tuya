@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.19
+- Near-live breaker load: between the breaker's V/A/W reports (every ~6-7 min) the app shows the
+  average load from its own energy counter over 2.5-10 minutes ("~2.3 kW · avg 3 min"). HA
+  integration 1.0.6 adds a "Power (avg)" sensor per breaker (updates every poll).
+- **Compare (once tag v4.19 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.18...v4.19
+
 ## 4.18
 - Energy: the whole-house total is the two floor breakers only (First + Ground Floor); Water Tank,
   Geyser, Bore Motor and the ACs are shown on their own but not added again (owner's wiring).

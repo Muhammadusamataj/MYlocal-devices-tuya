@@ -216,6 +216,42 @@ def carry_phase(live: dict, cache: dict, device_id: str, now: float,
     return None
 
 
+AVG_MIN_SECONDS = 150   # 0.01 kWh steps need a few minutes for a useful average
+AVG_MAX_SECONDS = 600
+
+
+def meter_kwh(live: dict) -> float | None:
+    """Cumulative kWh of an energy breaker (DP 1 in 0.01 kWh, with DP 13/14/15)."""
+    value = live.get("1")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not any(dp in live for dp in ("13", "14", "15")):
+        return None
+    return value / 100.0
+
+
+def avg_power(samples: list, kwh: float | None, now: float) -> tuple[float, float] | None:
+    """Average watts from the breaker's own energy counter, measured over 2.5-10 min.
+
+    `samples` is this device's [(time, kWh), ...] history and is updated in
+    place. Returns (watts, window_seconds) or None while there is not yet a
+    long enough span. A counter that went backwards (reset) restarts history.
+    """
+    if kwh is None:
+        return None
+    if samples and kwh < samples[-1][1]:
+        samples.clear()
+    if not samples or samples[-1][1] != kwh or now - samples[-1][0] >= 60:
+        samples.append((now, kwh))
+    while samples and now - samples[0][0] > AVG_MAX_SECONDS:
+        samples.pop(0)
+    for t0, k0 in samples:
+        span = now - t0
+        if AVG_MIN_SECONDS <= span <= AVG_MAX_SECONDS:
+            return round((kwh - k0) * 3_600_000 / span, 1), span
+    return None
+
+
 def point_value(device: dict, point: dict):
     dp = str(point.get("dp") or "")
     live = live_values(device)

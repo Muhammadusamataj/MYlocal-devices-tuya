@@ -20,7 +20,14 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import ApiError, api_request, resolve_base_url
 from .const import CONF_ADDON_URL, DEFAULT_SCAN_INTERVAL, DOMAIN
-from .pure import carry_phase, is_supervisor_internal_url, merge_live_points, sanitize_diagnostics
+from .pure import (
+    avg_power,
+    carry_phase,
+    is_supervisor_internal_url,
+    merge_live_points,
+    meter_kwh,
+    sanitize_diagnostics,
+)
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS = ["switch", "sensor"]
@@ -44,6 +51,7 @@ class MyLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry_data = entry_data
         self._diagnostics_cache: dict[str, tuple[float, dict]] = {}
         self._phase_cache: dict[str, tuple[str, float]] = {}
+        self._counter_samples: dict[str, list] = {}
 
     async def _async_update_data(self) -> dict[str, Any]:
         body = await api_request(
@@ -85,6 +93,10 @@ class MyLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Age (s) of the V/A/W report shown; the breaker reports every few minutes.
             device["phase_age"] = carry_phase(device["live_values"], self._phase_cache,
                                               str(device.get("id") or ""), time.monotonic())
+            # Near-live load from the breaker's own counter (updates every minute or so).
+            device["avg_power"] = avg_power(
+                self._counter_samples.setdefault(str(device.get("id") or ""), []),
+                meter_kwh(device["live_values"]), time.monotonic())
             device["diagnostics"] = await self._async_diagnostics(device, failed)
         # Units ledger kept by the add-on (24/7 on the home network).
         try:
