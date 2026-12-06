@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.12
+- A device whose cloud catalogue omits its main switch (seen: Bore Motor lists only child_lock)
+  now shows its ON/OFF from the live read. The backend still refuses commands to DPs that are not
+  in the catalogue, so nothing new can be written.
+- **Compare (once tag v4.12 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.11...v4.12
+
 ## 4.11
 - Fix (important): with the full Tuya catalogue (as in the HA add-on) an energy breaker lists
   prepayment_switch (DP 11) before its real switch (DP 16). The quick switch showed and would have
