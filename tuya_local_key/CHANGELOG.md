@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.16
+- Fix: after turning an AC on/off, the button kept the old state until the next full refresh, so
+  a quick second tap sent the same command again (e.g. ON instead of OFF). The state the AC itself
+  confirms in the command reply is now shown immediately.
+- **Compare (once tag v4.16 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.15...v4.16
+
 ## 4.15
 - Faster ON/OFF confirmation on breakers: the command's confirmation read no longer asks for the
   voltage/current/power report, only the switch state.
