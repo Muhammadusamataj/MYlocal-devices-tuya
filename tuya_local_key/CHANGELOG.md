@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.11
+- Fix (important): with the full Tuya catalogue (as in the HA add-on) an energy breaker lists
+  prepayment_switch (DP 11) before its real switch (DP 16). The quick switch showed and would have
+  toggled the prepayment switch. It now uses the same ranking as the HA integration: the real
+  switch wins; prepayment, energy-reset, child-lock and similar DPs are never the ON/OFF.
+- Current reported in mA is shown in amps.
+- **Compare (once tag v4.11 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.10...v4.11
+
 ## 4.10
 - Fix: the Smart Pilot page inside Home Assistant (sidebar) showed 0 devices. Its device reads used
   absolute /api/... URLs, which under HA ingress reach Home Assistant's own API. They are relative
