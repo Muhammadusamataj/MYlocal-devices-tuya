@@ -1498,6 +1498,9 @@ def _family_hub_proxy():
             request.method, path, request.get_data(), request.content_type or ""
         )
     except family_hub.FamilyError as exc:
+        # Hub unreachable (e.g. Tailscale off) but the devices are right here.
+        if family_hub.at_home():
+            return None
         return jsonify({"error": str(exc)}), 502
     return Response(raw, status=code, content_type=ctype)
 

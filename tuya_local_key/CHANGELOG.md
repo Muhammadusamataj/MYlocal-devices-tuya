@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.17
+- Breakers send their voltage/current/power report only every ~6-7 minutes; the last measured
+  report is now shown for up to 10 minutes with its age (app rows "N min ago", HA attribute
+  report_age_seconds) instead of turning unknown after 2 minutes. Integration 1.0.5.
+- Phone app (client mode) picks its route per request: on the home Wi-Fi it talks to the devices
+  directly; away it uses this add-on as hub. No setting change or restart when Tailscale or Wi-Fi
+  changes. Energy is always read from this add-on first (its 24/7 ledger).
+- **Compare (once tag v4.17 is published)**: https://github.com/Muhammadusamataj/MYlocal-devices-tuya/compare/v4.16...v4.17
+
 ## 4.16
 - Fix: after turning an AC on/off, the button kept the old state until the next full refresh, so
   a quick second tap sent the same command again (e.g. ON instead of OFF). The state the AC itself

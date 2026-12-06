@@ -152,6 +152,8 @@ def status() -> dict:
         "hub_url": str(cfg.get("hub_url") or "") if mode == CLIENT else "",
         "connected": bool(cfg.get("last_ok")) if mode == CLIENT else False,
         "last_error": str(cfg.get("last_error") or "") if mode == CLIENT else "",
+        # Client mode routes itself: "home" = devices directly, "away" = via the hub.
+        "route": ("home" if at_home() else "away") if mode == CLIENT else "",
     }
 
 
@@ -189,12 +191,47 @@ def disconnect() -> dict:
     return status()
 
 
+# Set by local_control: True when this phone is on the devices' home LAN.
+_home_probe = None
+_home_cache = {"at": 0.0, "home": False}
+HOME_CACHE_SECONDS = 10
+# Always asked of the hub first: its 24/7 energy ledger is the complete one.
+HUB_FIRST = {("GET", "/api/local/energy")}
+
+
+def set_home_probe(probe) -> None:
+    global _home_probe
+    _home_probe = probe
+
+
+def at_home() -> bool:
+    """Is the phone on the devices' LAN right now? Cached briefly, never raises."""
+    import time as _time
+    now = _time.monotonic()
+    if now - _home_cache["at"] < HOME_CACHE_SECONDS:
+        return _home_cache["home"]
+    try:
+        home = bool(_home_probe()) if callable(_home_probe) else False
+    except Exception:
+        home = False
+    _home_cache.update(at=now, home=home)
+    return home
+
+
 def should_proxy(method: str, path: str) -> bool:
-    """Whether a request should go to the hub instead of being served locally."""
+    """Whether a request should go to the hub instead of being served locally.
+
+    Client mode picks the route per request, so switching Wi-Fi or Tailscale
+    needs no setting change and no restart: on the home LAN the phone talks
+    to the devices directly (fastest); away, it goes through the hub.
+    """
     if not is_client():
         return False
     route = str(path or "").split("?", 1)[0]
-    return (str(method or "GET").upper(), route) in ALLOWED
+    call = (str(method or "GET").upper(), route)
+    if call not in ALLOWED:
+        return False
+    return call in HUB_FIRST or not at_home()
 
 
 def _mark(ok: bool, error: str = "") -> None:

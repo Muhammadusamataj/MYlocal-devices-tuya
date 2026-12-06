@@ -82,8 +82,9 @@ class MyLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for point in values
                 if point.get("dp") is not None
             }
-            carry_phase(device["live_values"], self._phase_cache,
-                        str(device.get("id") or ""), time.monotonic())
+            # Age (s) of the V/A/W report shown; the breaker reports every few minutes.
+            device["phase_age"] = carry_phase(device["live_values"], self._phase_cache,
+                                              str(device.get("id") or ""), time.monotonic())
             device["diagnostics"] = await self._async_diagnostics(device, failed)
         # Units ledger kept by the add-on (24/7 on the home network).
         try:

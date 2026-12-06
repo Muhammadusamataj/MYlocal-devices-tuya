@@ -2292,6 +2292,44 @@ def _energy_tick(now: float | None = None) -> None:
         pass
 
 
+def _phone_on_device_lan() -> bool:
+    """True when this host currently has an address in a saved device's /24.
+
+    A UDP connect only asks the OS which source address it would use; no
+    packet is sent. Away from home (mobile data / Tailscale) the route uses
+    a different network, so this is False.
+    """
+    import socket
+    addresses = []
+    for entry in _profiles().values():
+        ip = str((entry or {}).get("ip") or "")
+        if ip and ip not in addresses:
+            addresses.append(ip)
+    for ip in addresses[:3]:
+        try:
+            network = ipaddress.ip_network(f"{ip}/24", strict=False)
+            if not network.is_private:
+                continue
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                probe.connect((ip, 6668))
+                source = probe.getsockname()[0]
+            finally:
+                probe.close()
+            if ipaddress.ip_address(source) in network:
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+try:
+    import family_hub as _family_hub
+    _family_hub.set_home_probe(_phone_on_device_lan)
+except Exception:  # family hub is optional
+    pass
+
+
 @bp.get("/api/local/energy")
 def local_energy_summary():
     return jsonify(energy_ledger.summary(time.time()))

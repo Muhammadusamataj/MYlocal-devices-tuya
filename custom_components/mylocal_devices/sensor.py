@@ -184,7 +184,9 @@ class MyLocalPhaseSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {"dp": self._dp, "device_id": self._device_id, "source": "decoded phase DP"}
+        age = (self._device() or {}).get("phase_age")
+        return {"dp": self._dp, "device_id": self._device_id, "source": "decoded phase DP",
+                "report_age_seconds": None if age is None else int(age)}
 
 
 class MyLocalDiagnosticsSensor(CoordinatorEntity, SensorEntity):

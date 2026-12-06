@@ -193,11 +193,12 @@ def is_supervisor_internal_url(url: str) -> bool:
         return False
 
 
-PHASE_CARRY_SECONDS = 120
+# Energy breakers send their V/A/W report only every ~6-7 minutes (HA history).
+PHASE_CARRY_SECONDS = 600
 
 
 def carry_phase(live: dict, cache: dict, device_id: str, now: float,
-                window: float = PHASE_CARRY_SECONDS) -> None:
+                window: float = PHASE_CARRY_SECONDS) -> float | None:
     """Keep a *measured* packed phase report (DP 6) for a short window.
 
     Energy breakers answer the add-on's phase refresh on most reads but not
@@ -207,10 +208,12 @@ def carry_phase(live: dict, cache: dict, device_id: str, now: float,
     value = live.get("6")
     if is_base64_dp(value):
         cache[device_id] = (value, now)
-        return
+        return 0.0
     cached = cache.get(device_id)
     if cached and now - cached[1] <= window:
         live["6"] = cached[0]
+        return now - cached[1]
+    return None
 
 
 def point_value(device: dict, point: dict):
